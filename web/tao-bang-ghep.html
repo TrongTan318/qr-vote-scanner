@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Tạo bảng ghép mã</title>
+  <style>
+    :root { --brand:#5a1414; --red:#b3261e; --green:#127a3a; --border:#e2d9cf; --muted:#6d625a; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; background:#f6f1ea; color:#221a14; }
+    header { background:var(--brand); color:#fff; padding:14px 16px; }
+    header h1 { margin:0; font-size:20px; }
+    main { max-width:1000px; margin:0 auto; padding:16px; }
+    .card { background:#fff; border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:12px; }
+    .muted { color:var(--muted); font-size:13px; }
+    .bad { color:var(--red); font-weight:600; }
+    .good { color:var(--green); font-weight:600; }
+    button { border:0; border-radius:8px; padding:10px 14px; font-size:15px; font-weight:600; background:var(--brand); color:#fff; cursor:pointer; }
+    button:disabled { opacity:.5; }
+    button.sec { background:#fff; color:#221a14; border:1px solid var(--border); }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    th, td { border-bottom:1px solid var(--border); padding:6px 8px; text-align:left; }
+    tr.err td { background:#fde4e1; }
+    tr.warn td { background:#fff3d1; }
+    code { font-size:14px; }
+    progress { width:100%; height:16px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+    ul { margin:6px 0; padding-left:20px; }
+  </style>
+</head>
+<body>
+<header><h1>Tạo bảng ghép Mã vote – Số seri từ PDF</h1></header>
+<main>
+  <div class="card">
+    <p><b>Mọi xử lý chạy ngay trên máy này</b> – file PDF không được gửi lên mạng. Kết quả là file CSV bí mật: không đưa lên GitHub, không gửi nhóm chat.</p>
+    <p class="muted">Cách làm: (1) chọn 1 hoặc nhiều file PDF in phiếu (bản đầy đủ có QR và số seri); (2) nên chọn thêm file Excel danh sách phiếu để đối chiếu seri; (3) đọc kỹ phần kiểm tra; (4) tải CSV rồi nạp ở tab "Quản lý" của trang quét.</p>
+    <div class="row"><label>PDF phiếu: <input type="file" id="pdfs" accept="application/pdf" multiple></label></div>
+    <div class="row"><label>Excel danh sách phiếu (không bắt buộc): <input type="file" id="excel" accept=".xlsx,.xls,.csv"></label></div>
+    <div class="row"><button id="run" disabled>Đọc QR</button><span id="status" class="muted"></span></div>
+    <progress id="prog" value="0" max="1" hidden></progress>
+  </div>
+
+  <div class="card" id="check-card" hidden>
+    <h3 style="margin-top:0">Kiểm tra</h3>
+    <div id="checks"></div>
+    <div class="row">
+      <button id="download" disabled>Tải file CSV bảng ghép</button>
+      <button class="sec" id="toggle">Hiện mã vote</button>
+    </div>
+  </div>
+
+  <div class="card" id="table-card" hidden>
+    <table>
+      <thead><tr><th>#</th><th>Số seri</th><th>Mã vote (QR)</th><th>Mã in trên phiếu</th><th>File / trang</th><th>Ghi chú</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const SCALE = 2.5;            // độ phân giải khi vẽ trang (tăng nếu QR nhỏ khó đọc)
+  const URL_RE = /\/v\/([A-Za-z0-9]+)\s*$/;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  let showCodes = false;
+  let result = null;
+  let excelSeri = null;
+
+  $('pdfs').onchange = () => { $('run').disabled = !$('pdfs').files.length; };
+  $('excel').onchange = async () => {
+    const f = $('excel').files[0];
+    excelSeri = null;
+    if (!f) return;
+    try { excelSeri = await readExcelSeri(f); $('status').textContent = 'Excel: ' + excelSeri.size + ' seri.'; }
+    catch (e) { $('status').textContent = 'Không đọc được Excel: ' + e.message; }
+  };
+  $('run').onclick = () => run(Array.from($('pdfs').files));
+  $('toggle').onclick = () => { showCodes = !showCodes; $('toggle').textContent = showCodes ? 'Ẩn mã vote' : 'Hiện mã vote'; if (result) renderTable(result); };
+  $('download').onclick = () => download(result);
+
+  function mask(c) { return showCodes ? c : (c ? c.slice(0, 1) + '••••'.slice(0, Math.max(c.length - 1, 0)) : ''); }
+
+  async function readExcelSeri(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const wb = XLSX.read(buf, { type: 'array', raw: /\.csv$/i.test(file.name) });
+    const name = wb.SheetNames.indexOf('Tất cả phiếu') >= 0 ? 'Tất cả phiếu' : wb.SheetNames[0];
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' });
+    const hi = aoa.findIndex(r => r.some(v => String(v).trim().toLowerCase() === 'số seri'));
+    if (hi < 0) throw new Error('không thấy cột "Số seri"');
+    const ci = aoa[hi].findIndex(v => String(v).trim().toLowerCase() === 'số seri');
+    const set = new Set();
+    aoa.slice(hi + 1).forEach(r => { const s = normSeri(r[ci]); if (s) set.add(s); });
+    return set;
+  }
+  function normSeri(v) { let s = String(v == null ? '' : v).trim(); if (/^\d+$/.test(s) && s.length < 4) s = ('0000' + s).slice(-4); return s; }
+
+  /** Gọi jsQR an toàn (thư viện đôi khi tự lỗi với ảnh phức tạp). */
+  function safeQr(img) {
+    for (const inv of ['dontInvert', 'onlyInvert']) {
+      try { const q = jsQR(img.data, img.width, img.height, { inversionAttempts: inv }); if (q && q.data) return q; } catch (e) { /* thử cách khác */ }
+    }
+    return null;
+  }
+
+  /** Đọc lặp trong 1 vùng: đọc 1 mã, tô trắng chỗ đó trên trang, đọc tiếp. */
+  function scanRegion(ctx, x0, y0, w, h, found) {
+    for (let k = 0; k < 40; k++) {
+      const q = safeQr(ctx.getImageData(x0, y0, w, h));
+      if (!q) return;
+      const L = q.location;
+      const pts = [L.topLeftCorner, L.topRightCorner, L.bottomRightCorner, L.bottomLeftCorner].map(p => ({ x: p.x + x0, y: p.y + y0 }));
+      const cx = pts.reduce((a, p) => a + p.x, 0) / 4, cy = pts.reduce((a, p) => a + p.y, 0) / 4;
+      found.push({ data: q.data, x: cx, y: cy });
+      // tô trắng vùng QR (nới rộng 30%) để lần sau đọc QR khác
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      pts.forEach((p, i) => { const px = cx + (p.x - cx) * 1.3, py = cy + (p.y - cy) * 1.3; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  /** Tìm tất cả QR trên trang: quét cả trang, rồi quét từng ô nhỏ chồng nhau 50% để không sót. */
+  function findAllQr(ctx, w, h) {
+    const found = [];
+    scanRegion(ctx, 0, 0, w, h, found);
+    const tw = Math.ceil(w / 4), th = Math.ceil(h / 4);
+    for (let y = 0; y + th <= h + th / 2; y += Math.floor(th / 2)) {
+      for (let x = 0; x + tw <= w + tw / 2; x += Math.floor(tw / 2)) {
+        scanRegion(ctx, x, y, Math.min(tw, w - x), Math.min(th, h - y), found);
+      }
+    }
+    return found;
+  }
+
+  /** Khoảng cách thường (QR ↔ mã in nằm sát nhau). */
+  const euclid = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  /** Cuống seri nằm BÊN PHẢI phiếu, cùng hàng: chỉ xét seri ở bên phải, phạt lệch dọc nặng. */
+  const toStub = (a, b) => { const dx = b.x - a.x; return dx <= 0 ? Infinity : dx + 3 * Math.abs(b.y - a.y); };
+
+  /** Ghép 1-1 theo chi phí nhỏ nhất (tham lam). */
+  function greedyPair(as, bs, cost) {
+    cost = cost || euclid;
+    const pairs = [];
+    as.forEach((a, i) => bs.forEach((b, j) => { const d = cost(a, b); if (isFinite(d)) pairs.push({ i, j, d }); }));
+    pairs.sort((p, q) => p.d - q.d);
+    const ua = new Set(), ub = new Set(), out = new Map();
+    pairs.forEach(p => { if (!ua.has(p.i) && !ub.has(p.j)) { ua.add(p.i); ub.add(p.j); out.set(p.i, p.j); } });
+    return out;
+  }
+
+  async function processPdf(name, buf, onPage) {
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    const rows = [], pageNotes = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const vp = page.getViewport({ scale: SCALE });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+      const tc = await page.getTextContent();
+      const items = tc.items.map((it, order) => {
+        const t = pdfjsLib.Util.transform(vp.transform, it.transform);
+        const hgt = Math.hypot(t[2], t[3]);
+        return { str: String(it.str).trim(), x: t[4] + (it.width || 0) * SCALE / 2, y: t[5] - hgt / 2, order };
+      });
+      const serials = items.filter(i => /^\d{4}$/.test(i.str));
+      const printed = items.filter(i => /^[A-Z0-9]{5}$/.test(i.str));
+      const qrs = findAllQr(ctx, canvas.width, canvas.height);
+
+      const qToS = greedyPair(qrs, serials, toStub);
+      const qToP = greedyPair(qrs, printed, euclid);
+      const pToS = greedyPair(printed, serials, toStub);
+      // Kiểm tra độc lập: trong file PDF, seri của phiếu đứng ngay trước mã in của phiếu đó
+      const streamSeri = pi => { let best = -1; serials.forEach((s, j) => { if (s.order < printed[pi].order && (best < 0 || s.order > serials[best].order)) best = j; }); return best; };
+
+      qrs.forEach((q, i) => {
+        const m = String(q.data).match(URL_RE);
+        const code = m ? m[1].toUpperCase() : '';
+        const sIdx = qToS.get(i), pIdx = qToP.get(i);
+        const seri = sIdx !== undefined ? serials[sIdx].str : '';
+        const pCode = pIdx !== undefined ? printed[pIdx].str : '';
+        const notes = [];
+        let level = '';
+        if (!m) { notes.push('QR không đúng dạng link .../v/MÃ'); level = 'err'; }
+        if (!seri) { notes.push('Không tìm được số seri cạnh QR'); level = 'err'; }
+        if (pCode && code && pCode !== code) { notes.push('Mã in khác mã QR'); level = 'err'; }
+        if (!pCode) { notes.push('Không thấy mã in'); level = level || 'warn'; }
+        if (pIdx !== undefined && sIdx !== undefined && pToS.get(pIdx) !== sIdx) { notes.push('Ghép seri không chắc chắn (vị trí)'); level = 'err'; }
+        if (pIdx !== undefined && sIdx !== undefined && streamSeri(pIdx) !== sIdx) { notes.push('Thứ tự chữ trong PDF không khớp – kiểm tra tay'); level = level || 'warn'; }
+        rows.push({ file: name, page: p, code, printed: pCode, seri, notes, level, qrRaw: m ? '' : q.data });
+      });
+      if (qrs.length !== serials.length) pageNotes.push(name + ' trang ' + p + ': đọc được ' + qrs.length + ' QR nhưng có ' + serials.length + ' số seri');
+      onPage(p, pdf.numPages);
+    }
+    return { rows, pageNotes };
+  }
+
+  async function run(files) {
+    $('run').disabled = true;
+    $('prog').hidden = false;
+    const all = [], pageNotes = [];
+    try {
+      for (let f = 0; f < files.length; f++) {
+        const buf = new Uint8Array(await files[f].arrayBuffer());
+        const r = await processPdf(files[f].name, buf, (p, n) => {
+          $('status').textContent = 'File ' + (f + 1) + '/' + files.length + ' – trang ' + p + '/' + n;
+          $('prog').value = (f + p / n) / files.length;
+        });
+        all.push(...r.rows); pageNotes.push(...r.pageNotes);
+      }
+      result = analyze(all, pageNotes);
+      renderChecks(result); renderTable(result);
+      $('status').textContent = 'Xong.';
+    } catch (e) {
+      $('status').textContent = 'Lỗi: ' + e.message;
+    } finally {
+      $('run').disabled = false;
+      $('prog').hidden = true;
+    }
+  }
+
+  function analyze(rows, pageNotes) {
+    const byCode = new Map(), bySeri = new Map();
+    rows.forEach(r => {
+      if (r.code) byCode.set(r.code, (byCode.get(r.code) || []).concat([r]));
+      if (r.seri) bySeri.set(r.seri, (bySeri.get(r.seri) || []).concat([r]));
+    });
+    const dupCodes = [], dupSeri = [];
+    byCode.forEach((list, c) => { if (list.length > 1) { dupCodes.push(c); list.forEach(r => { r.notes.push('Mã trùng'); r.level = 'err'; }); } });
+    bySeri.forEach((list, s) => {
+      if (list.length > 1) {
+        const sameCode = list.every(r => r.code === list[0].code);
+        dupSeri.push(s);
+        list.forEach((r, i) => { if (sameCode && i > 0) { r.notes.push('Phiếu in lặp (cùng mã) – bỏ dòng này'); r.skip = true; r.level = r.level || 'warn'; } else if (!sameCode) { r.notes.push('Seri trùng với mã khác'); r.level = 'err'; } });
+      }
+    });
+    const nums = [...bySeri.keys()].filter(s => /^\d+$/.test(s)).map(Number).sort((a, b) => a - b);
+    const missing = [];
+    if (nums.length) for (let n = nums[0]; n <= nums[nums.length - 1] && missing.length < 500; n++) if (!bySeri.has(String(n).padStart(4, '0'))) missing.push(String(n).padStart(4, '0'));
+    const notInExcel = excelSeri ? [...bySeri.keys()].filter(s => !excelSeri.has(s)) : null;
+    if (notInExcel) rows.forEach(r => { if (notInExcel.includes(r.seri)) { r.notes.push('Seri không có trong Excel'); r.level = r.level || 'warn'; } });
+    rows.sort((a, b) => (a.seri || '9999999').localeCompare(b.seri || '9999999'));
+    const good = rows.filter(r => r.level !== 'err' && !r.skip && r.code && r.seri);
+    return { rows, pageNotes, dupCodes, dupSeri, missing, notInExcel, good, min: nums[0], max: nums[nums.length - 1] };
+  }
+
+  function renderChecks(r) {
+    const errN = r.rows.filter(x => x.level === 'err').length;
+    let h = '<ul>' +
+      '<li>Tổng QR đọc được: <b>' + r.rows.length + '</b>' + (r.min !== undefined ? ' · Seri từ <b>' + String(r.min).padStart(4, '0') + '</b> đến <b>' + String(r.max).padStart(4, '0') + '</b>' : '') + '</li>' +
+      '<li class="' + (errN ? 'bad' : 'good') + '">Dòng lỗi (sẽ KHÔNG đưa vào CSV): ' + errN + '</li>' +
+      '<li class="' + (r.dupCodes.length ? 'bad' : 'good') + '">Mã trùng: ' + r.dupCodes.length + '</li>' +
+      '<li class="' + (r.dupSeri.length ? 'bad' : 'good') + '">Seri xuất hiện nhiều lần: ' + r.dupSeri.length + (r.dupSeri.length ? ' (' + r.dupSeri.map(esc).join(', ') + ')' : '') + '</li>' +
+      '<li class="' + (r.missing.length ? 'bad' : 'good') + '">Seri bị thiếu trong khoảng: ' + r.missing.length + (r.missing.length ? ' (' + r.missing.slice(0, 60).join(', ') + (r.missing.length > 60 ? ', …' : '') + ')' : '') + '</li>' +
+      (r.notInExcel ? '<li class="' + (r.notInExcel.length ? 'bad' : 'good') + '">Seri không có trong Excel: ' + r.notInExcel.length + (r.notInExcel.length ? ' (' + r.notInExcel.slice(0, 60).map(esc).join(', ') + ')' : '') + '</li>' : '<li class="muted">Chưa chọn Excel để đối chiếu seri.</li>') +
+      r.pageNotes.map(n => '<li class="bad">' + esc(n) + '</li>').join('') +
+      '<li>Số dòng hợp lệ sẽ ghi vào CSV: <b>' + r.good.length + '</b></li></ul>';
+    $('checks').innerHTML = h;
+    $('check-card').hidden = false;
+    $('download').disabled = !r.good.length;
+  }
+
+  function renderTable(r) {
+    $('tbody').innerHTML = r.rows.map((x, i) =>
+      '<tr class="' + (x.level || '') + '"><td>' + (i + 1) + '</td><td><b>' + esc(x.seri) + '</b></td><td><code>' + esc(mask(x.code)) + '</code></td><td><code>' + esc(mask(x.printed)) + '</code></td>' +
+      '<td>' + esc(x.file) + ' / ' + x.page + '</td><td>' + esc(x.notes.join('; ')) + '</td></tr>').join('');
+    $('table-card').hidden = false;
+  }
+
+  function download(r) {
+    if (!r || !r.good.length) return;
+    const lines = ['Mã vote,Số seri'].concat(r.good.map(x => x.code + ',' + x.seri));
+    const blob = new Blob(['﻿' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    const p = n => String(n).padStart(4, '0');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'bang-ghep-' + p(r.min) + '-' + p(r.max) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  // Dùng cho kiểm thử tự động: chạy với dữ liệu ArrayBuffer có sẵn
+  window.__taoBangGhep = { processPdf, analyze, setExcelSeri: s => { excelSeri = new Set(s); }, run: async (name, buf) => {
+    const r = await processPdf(name, buf, () => {});
+    result = analyze(r.rows, r.pageNotes); renderChecks(result); renderTable(result); return result;
+  } };
+})();
+</script>
+</body>
+</html>

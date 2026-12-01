@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR giả để thử tải</title>
+  <style>
+    body { font: 14px system-ui, Arial, sans-serif; margin: 16px; }
+    .warn { background: #fde4e1; color: #8a1c14; padding: 10px; border-radius: 8px; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+    .t { border: 1px dashed #999; padding: 8px; text-align: center; break-inside: avoid; }
+    .t b { display: block; font-size: 18px; margin-top: 4px; }
+    .t canvas, .t img { margin: 0 auto; }
+    @media print { .noprint { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="noprint">
+    <p class="warn">CHỈ DÙNG VỚI BẢN SHEET THỬ. Không nạp file CSV mã giả này vào Sheet thật.</p>
+    <label>Từ seri <input id="from" type="number" value="1" min="1" style="width:80px"></label>
+    <label>đến <input id="to" type="number" value="100" min="1" style="width:80px"></label>
+    <button id="gen">Tạo QR</button>
+    <button id="csv">Tải CSV mã giả</button>
+    <button onclick="print()">In</button>
+  </div>
+  <div id="grid" class="grid"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script>
+    const code = i => 'TEST' + String(i).padStart(4, '0');
+    const seri = i => String(i).padStart(4, '0');
+    const range = () => { const a = +document.getElementById('from').value, b = +document.getElementById('to').value; const r = []; for (let i = a; i <= b; i++) r.push(i); return r; };
+    document.getElementById('gen').onclick = () => {
+      const g = document.getElementById('grid'); g.innerHTML = '';
+      range().forEach(i => {
+        const d = document.createElement('div'); d.className = 't';
+        const q = document.createElement('div'); d.appendChild(q);
+        d.insertAdjacentHTML('beforeend', '<b>Seri ' + seri(i) + '</b>' + code(i));
+        g.appendChild(d);
+        new QRCode(q, { text: 'https://giaoxubinhthoi.click/v/' + code(i), width: 120, height: 120 });
+      });
+    };
+    document.getElementById('csv').onclick = () => {
+      const lines = ['Mã vote,Số seri'].concat(range().map(i => code(i) + ',' + seri(i)));
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }));
+      a.download = 'ma-gia-' + seri(range()[0]) + '.csv'; a.click();
+    };
+  </script>
+</body>
+</html>

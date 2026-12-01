@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#5a1414">
+  <title>Quét phiếu bình chọn</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ============ ĐĂNG NHẬP ============ -->
+  <section id="screen-login" class="screen">
+    <div class="login-box">
+      <div class="brand">Giáo xứ Bình Thới · Xứ đoàn Thánh Pascal</div>
+      <h1>Quét phiếu bình chọn</h1>
+      <div class="sub" id="event-title"></div>
+      <form id="login-form" autocomplete="off">
+        <label>Tên người quét
+          <input id="login-name" maxlength="40" required placeholder="VD: Anh Tân">
+        </label>
+        <label>Mã PIN
+          <input id="login-pin" type="password" inputmode="numeric" required autocomplete="off">
+        </label>
+        <button type="submit" class="btn btn-primary btn-big" id="login-btn">Đăng nhập</button>
+        <div class="error" id="login-error"></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============ ỨNG DỤNG ============ -->
+  <section id="screen-app" class="screen hidden">
+    <header id="class-banner" class="banner">
+      <div class="banner-top">
+        <span id="net-status" class="net net-ok">● Trực tuyến</span>
+        <span id="user-label"></span>
+      </div>
+      <div class="banner-label">ĐANG QUÉT CHO</div>
+      <div id="banner-class" class="banner-class">Chưa chọn lớp</div>
+      <div id="banner-hang" class="banner-hang"></div>
+      <button id="btn-change-class" class="btn btn-light">Đổi lớp</button>
+    </header>
+
+    <nav class="tabs">
+      <button data-tab="scan" class="tab active">Quét</button>
+      <button data-tab="stats" class="tab">Bảng đếm</button>
+      <button data-tab="admin" class="tab">Quản lý</button>
+    </nav>
+
+    <!-- TAB QUÉT -->
+    <main id="tab-scan" class="tab-body">
+      <div id="result" class="result result-idle">Chọn lớp rồi bật camera để quét.</div>
+
+      <div class="card">
+        <div id="reader"></div>
+        <div class="row">
+          <button id="btn-cam" class="btn btn-primary btn-big">Bật camera</button>
+        </div>
+        <form id="manual-form" class="row manual">
+          <input id="manual-code" placeholder="Nhập mã vote bằng tay" maxlength="60" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn btn-primary">Ghi</button>
+        </form>
+      </div>
+
+      <div class="card" id="pending-card" hidden>
+        <h3>Chưa lưu (<span id="pending-count">0</span>)</h3>
+        <p class="muted">Các phiếu này CHƯA được máy chủ ghi nhận. Bấm gửi lại khi có mạng – gửi lại không bị tính trùng.</p>
+        <ul id="pending-list" class="list"></ul>
+        <button id="btn-resend" class="btn btn-warn btn-big">Gửi lại tất cả</button>
+      </div>
+
+      <div class="card">
+        <h3>Vừa quét trên máy này</h3>
+        <ul id="recent-list" class="list"></ul>
+        <div class="muted" id="recent-empty">Chưa có.</div>
+      </div>
+    </main>
+
+    <!-- TAB BẢNG ĐẾM -->
+    <main id="tab-stats" class="tab-body hidden">
+      <div class="card">
+        <div class="row space">
+          <h3>Số phiếu theo lớp</h3>
+          <button id="btn-stats" class="btn">Làm mới</button>
+        </div>
+        <div id="stats-totals" class="muted"></div>
+        <div class="table-wrap">
+          <table class="stats">
+            <thead><tr><th>Lớp / Hang đá</th><th>Giấy</th><th>Online</th><th>Tổng</th></tr></thead>
+            <tbody id="stats-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB QUẢN LÝ -->
+    <main id="tab-admin" class="tab-body hidden">
+      <div class="card">
+        <h3>Tra cứu / Sửa / Hủy phiếu</h3>
+        <form id="lookup-form" class="row manual">
+          <input id="lookup-input" placeholder="Mã vote hoặc số seri (VD 0033)" maxlength="60" autocomplete="off" spellcheck="false">
+          <button class="btn btn-primary">Tìm</button>
+        </form>
+        <div id="lookup-result"></div>
+      </div>
+
+      <div class="card">
+        <h3>Xuất Excel kết quả</h3>
+        <p class="muted">Gồm sheet "Tất cả phiếu", "Đếm theo lớp", "Lịch sử". Không kèm bảng mã vote.</p>
+        <button id="btn-export" class="btn btn-primary">Tải file Excel</button>
+      </div>
+
+      <div class="card">
+        <h3>Nhập file online (xuất từ web bình chọn)</h3>
+        <p class="muted">Ghép theo số seri. Lần đầu dùng file này để nạp danh sách 2.000 phiếu. Phiếu đã quét giấy luôn được giữ nguyên.</p>
+        <input type="file" id="file-online" accept=".xlsx,.xls,.csv">
+        <div id="online-report"></div>
+      </div>
+
+      <div class="card">
+        <h3>Nạp bảng ghép Mã vote – Số seri</h3>
+        <p class="muted">File .csv hoặc .xlsx có cột "Mã vote" và "Số seri". Nạp thêm bao nhiêu lần cũng được: mã đã có không bị ghi đè, kết quả đã quét không mất.
+          Tạo file này từ PDF bằng <a href="tao-bang-ghep.html" target="_blank" rel="noopener">công cụ tạo bảng ghép</a> (dùng trên máy tính).</p>
+        <input type="file" id="file-codes" accept=".csv,.xlsx,.xls">
+        <div id="codes-report"></div>
+      </div>
+
+      <div class="card">
+        <button id="btn-logout" class="btn">Đăng xuất</button>
+      </div>
+    </main>
+  </section>
+
+  <!-- ============ HỘP CHỌN LỚP ============ -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 id="modal-title">Chọn lớp</h3>
+      <div id="modal-sub" class="muted"></div>
+      <div id="modal-classes" class="class-grid"></div>
+      <button id="modal-close" class="btn btn-big">Đóng</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="app.js"></script>
+</body>
+</html>

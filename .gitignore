@@ -1,0 +1,16 @@
+# DỮ LIỆU BÍ MẬT – không bao giờ đưa lên GitHub
+*.xlsx
+*.xls
+*.csv
+*.pdf
+data/
+secrets/
+.env
+.env.*
+
+# Linh tinh
+node_modules/
+.vscode/
+.clasp.json
+.DS_Store
+Thumbs.db
